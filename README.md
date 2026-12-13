@@ -20,8 +20,6 @@ cd DepotDownloader
 dotnet run --project DepotDownloader --and-your-parameters like this
 ```
 
-```
-
 ## Usage
 
 ### Downloading one or all depots for an app
@@ -53,7 +51,10 @@ For example: `./DepotDownloader -app 730 -ugc 770604181014286929`
 
 ### Depot key cache (login-free downloads)
 
-Depot keys obtained while logged in are cached in `depotkeys.json` in the current working directory.
+Depot keys obtained while logged in are cached in `depotkeys.json` inside a per-user cache directory:
+- Linux: `$HOME/.cache/DepotKeyCache`
+- Windows: `%USERPROFILE%\.cache\DepotKeyCache`
+
 On later runs the cached keys are reused automatically, so you can re-download the same depots without
 logging in again (an anonymous Steam connection is still used to reach the CDN):
 
@@ -81,6 +82,8 @@ Notes:
   it is removed from `depotkeys.json` automatically. Login again or import an updated lua file
   to obtain a fresh key.
 - `depotkeys.json` contains secret depot keys: keep it private, do not commit it.
+- `-clean-cache` deletes the whole cache directory on this machine. It can be combined with
+  `-import-lua` (clean then re-import) or with a download (clean then run).
 
 ## Parameters
 
@@ -125,7 +128,8 @@ Parameter               | Description
 `-cellid <#>`           | the overridden CellID of the content server to download from.
 `-max-downloads <#>`    | maximum number of chunks to download concurrently. (default: 8).
 `-use-lancache`         | forces downloads over the local network via a Lancache instance.
-`-import-lua <file.lua>` | import depot keys and manifest ids from a SteamTools-style lua file into `depotkeys.json`. exits after import unless `-app` is also given.
+`-import-lua <file.lua>` | import depot keys and manifest ids from a SteamTools-style lua file into the local key cache. exits after import unless `-app` is also given.
+`-clean-cache`          | delete the local depot key cache directory. exits afterwards unless `-app` or `-import-lua` is also given.
 `-insecure`             | skip TLS certificate validation. useful with local HTTPS proxies such as Steamcommunity302 whose CA is not trusted by the system.
 
 #### Other

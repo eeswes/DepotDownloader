@@ -39,7 +39,6 @@ namespace DepotDownloader
             DebugLog.Enabled = false;
 
             AccountSettingsStore.LoadFromFile("account.config");
-            DepotKeyStore.LoadFromFile("depotkeys.json");
 
             #region Common Options
 
@@ -64,6 +63,31 @@ namespace DepotDownloader
 
                 var httpEventListener = new HttpDiagnosticEventListener();
             }
+
+            var cleanCache = HasParameter(args, "-clean-cache");
+            if (cleanCache)
+            {
+                var cacheDir = DepotKeyStore.GetCacheDirectory();
+                try
+                {
+                    if (Directory.Exists(cacheDir))
+                    {
+                        Directory.Delete(cacheDir, recursive: true);
+                        Console.WriteLine("Deleted depot key cache at '{0}'.", cacheDir);
+                    }
+                    else
+                    {
+                        Console.WriteLine("No depot key cache found at '{0}'.", cacheDir);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Console.WriteLine("Error: Unable to delete depot key cache '{0}': {1}", cacheDir, ex.Message);
+                    return 1;
+                }
+            }
+
+            DepotKeyStore.LoadFromFile(Path.Combine(DepotKeyStore.GetCacheDirectory(), "depotkeys.json"));
 
             var username = GetParameter<string>(args, "-username") ?? GetParameter<string>(args, "-user");
             var password = GetParameter<string>(args, "-password") ?? GetParameter<string>(args, "-pass");
@@ -181,7 +205,7 @@ namespace DepotDownloader
             var appId = GetParameter(args, "-app", ContentDownloader.INVALID_APP_ID);
             if (appId == ContentDownloader.INVALID_APP_ID)
             {
-                if (luaFile != null)
+                if (luaFile != null || cleanCache)
                 {
                     return 0;
                 }
@@ -544,10 +568,12 @@ namespace DepotDownloader
             Console.WriteLine("  -loginid <#>             - a unique 32-bit integer Steam LogonID in decimal, required if running multiple instances of DepotDownloader concurrently.");
             Console.WriteLine("  -use-lancache            - forces downloads over the local network via a Lancache instance.");
             Console.WriteLine("  -import-lua <file.lua>   - import depot keys and manifest ids from a SteamTools-style lua file into the local");
-            Console.WriteLine("                             key cache (depotkeys.json). exits after import unless -app is also given.");
+            Console.WriteLine("                             key cache. exits after import unless -app is also given.");
+            Console.WriteLine("  -clean-cache             - delete the local depot key cache. exits afterwards unless -app or -import-lua is also given.");
             Console.WriteLine("  -insecure                - skip TLS certificate validation (for local HTTPS proxies such as Steamcommunity302).");
             Console.WriteLine();
-            Console.WriteLine("Depot keys obtained while logged in are cached in depotkeys.json in the current working directory.");
+            Console.WriteLine("Depot keys obtained while logged in are cached in depotkeys.json inside the cache directory:");
+            Console.WriteLine("  Linux: $HOME/.cache/DepotKeyCache    Windows: %USERPROFILE%\\.cache\\DepotKeyCache");
             Console.WriteLine("Cached keys are reused automatically, so downloads of previously fetched depots work without logging in.");
             Console.WriteLine("Keys detected as invalid are removed from the cache automatically.");
             Console.WriteLine();
