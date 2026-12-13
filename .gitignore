@@ -119,3 +119,6 @@ cryptopp/
 # misc
 Thumbs.db
 launchSettings.json
+
+# local depot key cache (contains secret depot keys)
+depotkeys.json

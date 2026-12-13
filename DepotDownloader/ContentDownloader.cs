@@ -186,6 +186,9 @@ namespace DepotDownloader
 
 
             var depots = GetSteam3AppSection(appId, EAppInfoSection.Depots);
+            if (depots == null)
+                return 0;
+
             var branches = depots["branches"];
             var node = branches[branch];
 
@@ -203,6 +206,9 @@ namespace DepotDownloader
         static uint GetSteam3DepotProxyAppId(uint depotId, uint appId)
         {
             var depots = GetSteam3AppSection(appId, EAppInfoSection.Depots);
+            if (depots == null)
+                return INVALID_APP_ID;
+
             var depotChild = depots[depotId.ToString()];
 
             if (depotChild == KeyValue.Invalid)
@@ -217,6 +223,9 @@ namespace DepotDownloader
         static async Task<ulong> GetSteam3DepotManifest(uint depotId, uint appId, string branch)
         {
             var depots = GetSteam3AppSection(appId, EAppInfoSection.Depots);
+            if (depots == null)
+                return INVALID_MANIFEST_ID;
+
             var depotChild = depots[depotId.ToString()];
 
             if (depotChild == KeyValue.Invalid)
@@ -467,7 +476,14 @@ namespace DepotDownloader
 
             await steam3?.RequestAppInfo(appId);
 
-            if (!await AccountHasAccess(appId, appId))
+            // If every requested depot already has a cached key, we can download without any account licenses
+            var useCachedKeys = !isUgc && depotManifestIds.Count > 0 && depotManifestIds.All(d => DepotKeyStore.Instance.HasKey(d.depotId));
+            if (useCachedKeys)
+            {
+                Console.WriteLine("All requested depots have cached keys, skipping account license checks.");
+            }
+
+            if (!useCachedKeys && !await AccountHasAccess(appId, appId))
             {
                 if (steam3.steamUser.SteamID.AccountType != EAccountType.AnonUser && await steam3.RequestFreeAppLicense(appId))
                 {
@@ -503,7 +519,12 @@ namespace DepotDownloader
             {
                 Console.WriteLine("Using app branch: '{0}'.", branch);
 
-                if (depots != null)
+                if (useCachedKeys)
+                {
+                    // Depot discovery relies on account licenses; with cached keys we trust the user's depot list
+                    depotIdsFound.AddRange(depotIdsExpected);
+                }
+                else if (depots != null)
                 {
                     foreach (var depotSection in depots.Children)
                     {
@@ -599,6 +620,26 @@ namespace DepotDownloader
             }
         }
 
+        static string GetExceptionHint(Exception e)
+        {
+            for (var ex = e; ex != null; ex = ex.InnerException)
+            {
+                if (ex is System.Security.Authentication.AuthenticationException)
+                    return " Hint: TLS certificate validation failed. If you are using a local HTTPS proxy such as Steamcommunity302, try -insecure.";
+            }
+
+            return string.Empty;
+        }
+
+        static void InvalidateCachedDepotKey(uint depotId)
+        {
+            if (DepotKeyStore.Instance.RemoveKey(depotId))
+            {
+                DepotKeyStore.Save();
+                Console.WriteLine("Removed invalid depot key for {0} from depotkeys.json. Login with -username or import an updated lua file to obtain a fresh key.", depotId);
+            }
+        }
+
         static async Task<DepotDownloadInfo> GetDepotInfo(uint depotId, uint appId, ulong manifestId, string branch)
         {
             if (steam3 != null && appId != INVALID_APP_ID)
@@ -606,7 +647,9 @@ namespace DepotDownloader
                 await steam3.RequestAppInfo(appId);
             }
 
-            if (!await AccountHasAccess(appId, depotId))
+            var hasCachedKey = DepotKeyStore.Instance.TryGetKey(depotId, out var cachedKey);
+
+            if (!hasCachedKey && !await AccountHasAccess(appId, depotId))
             {
                 Console.WriteLine("Depot {0} is not available from this account.", depotId);
 
@@ -615,26 +658,47 @@ namespace DepotDownloader
 
             if (manifestId == INVALID_MANIFEST_ID)
             {
-                manifestId = await GetSteam3DepotManifest(depotId, appId, branch);
-                if (manifestId == INVALID_MANIFEST_ID && !string.Equals(branch, DEFAULT_BRANCH, StringComparison.OrdinalIgnoreCase))
+                if (hasCachedKey && DepotKeyStore.Instance.TryGetManifest(depotId, out var cachedManifestId))
                 {
-                    Console.WriteLine("Warning: Depot {0} does not have branch named \"{1}\". Trying {2} branch.", depotId, branch, DEFAULT_BRANCH);
-                    branch = DEFAULT_BRANCH;
-                    manifestId = await GetSteam3DepotManifest(depotId, appId, branch);
+                    manifestId = cachedManifestId;
+                    Console.WriteLine("Using cached manifest {0} for depot {1}.", manifestId, depotId);
                 }
-
-                if (manifestId == INVALID_MANIFEST_ID)
+                else
                 {
-                    Console.WriteLine("Depot {0} missing public subsection or manifest section.", depotId);
-                    return null;
+                    manifestId = await GetSteam3DepotManifest(depotId, appId, branch);
+                    if (manifestId == INVALID_MANIFEST_ID && !string.Equals(branch, DEFAULT_BRANCH, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine("Warning: Depot {0} does not have branch named \"{1}\". Trying {2} branch.", depotId, branch, DEFAULT_BRANCH);
+                        branch = DEFAULT_BRANCH;
+                        manifestId = await GetSteam3DepotManifest(depotId, appId, branch);
+                    }
+
+                    if (manifestId == INVALID_MANIFEST_ID)
+                    {
+                        Console.WriteLine("Depot {0} missing public subsection or manifest section.", depotId);
+                        if (hasCachedKey)
+                        {
+                            Console.WriteLine("Specify -manifest <id> explicitly, or import a lua file containing setManifestid for this depot.");
+                        }
+                        return null;
+                    }
                 }
             }
 
-            await steam3.RequestDepotKey(depotId, appId);
-            if (!steam3.DepotKeys.TryGetValue(depotId, out var depotKey))
+            byte[] depotKey;
+            if (hasCachedKey)
             {
-                Console.WriteLine("No valid depot key for {0}, unable to download.", depotId);
-                return null;
+                Console.WriteLine("Using cached depot key for {0}.", depotId);
+                depotKey = cachedKey;
+            }
+            else
+            {
+                await steam3.RequestDepotKey(depotId, appId);
+                if (!steam3.DepotKeys.TryGetValue(depotId, out depotKey))
+                {
+                    Console.WriteLine("No valid depot key for {0}, unable to download.", depotId);
+                    return null;
+                }
             }
 
             var uVersion = GetSteam3AppBuildNumber(appId, branch);
@@ -847,6 +911,15 @@ namespace DepotDownloader
                                 cdnToken).ConfigureAwait(false);
 
                             cdnPool.ReturnConnection(connection);
+
+                            // SteamKit silently leaves filenames encrypted when the depot key is wrong
+                            if (newManifest.FilenamesEncrypted)
+                            {
+                                Console.WriteLine("Depot key for depot {0} failed to decrypt manifest filenames, the key is invalid.", depot.DepotId);
+                                InvalidateCachedDepotKey(depot.DepotId);
+                                cts.Cancel();
+                                break;
+                            }
                         }
                         catch (TaskCanceledException)
                         {
@@ -887,7 +960,7 @@ namespace DepotDownloader
                         catch (Exception e)
                         {
                             cdnPool.ReturnBrokenConnection(connection);
-                            Console.WriteLine("Encountered error downloading manifest for depot {0} {1}: {2}", depot.DepotId, depot.ManifestId, e.Message);
+                            Console.WriteLine("Encountered error downloading manifest for depot {0} {1}: {2}{3}", depot.DepotId, depot.ManifestId, e.Message, GetExceptionHint(e));
                         }
                     } while (newManifest == null);
 
@@ -1015,6 +1088,9 @@ namespace DepotDownloader
 
             DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
             DepotConfigStore.Save();
+
+            DepotKeyStore.Instance.SetManifest(depot.DepotId, depot.ManifestId);
+            DepotKeyStore.Save();
 
             Console.WriteLine("Depot {0} - Downloaded {1} bytes ({2} bytes uncompressed)", depot.DepotId, depotCounter.depotBytesCompressed, depotCounter.depotBytesUncompressed);
         }
@@ -1239,6 +1315,7 @@ namespace DepotDownloader
             var chunkID = Convert.ToHexString(chunk.ChunkID).ToLowerInvariant();
 
             var written = 0;
+            var decryptFailures = 0;
             var chunkBuffer = ArrayPool<byte>.Shared.Rent((int)chunk.UncompressedLength);
 
             try
@@ -1307,10 +1384,25 @@ namespace DepotDownloader
                     {
                         break;
                     }
+                    catch (Exception e) when (e is InvalidDataException or System.Security.Cryptography.CryptographicException)
+                    {
+                        cdnPool.ReturnBrokenConnection(connection);
+
+                        // Decryption/validation failures are usually a wrong depot key; retry once to rule out a corrupt transfer
+                        if (++decryptFailures >= 2)
+                        {
+                            Console.WriteLine("Chunk {0} for depot {1} failed decryption/validation twice: {2}", chunkID, depot.DepotId, e.Message);
+                            InvalidateCachedDepotKey(depot.DepotId);
+                            cts.Cancel();
+                            break;
+                        }
+
+                        Console.WriteLine("Chunk {0} failed decryption/validation ({1}), retrying.", chunkID, e.Message);
+                    }
                     catch (Exception e)
                     {
                         cdnPool.ReturnBrokenConnection(connection);
-                        Console.WriteLine("Encountered unexpected error downloading chunk {0}: {1}", chunkID, e.Message);
+                        Console.WriteLine("Encountered unexpected error downloading chunk {0}: {1}{2}", chunkID, e.Message, GetExceptionHint(e));
                     }
                 } while (written == 0);
 

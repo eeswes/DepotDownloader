@@ -1,33 +1,25 @@
 DepotDownloader
 ===============
 
+> **Note (fork, work in progress):** This is a fork of [SteamRE/DepotDownloader](https://github.com/SteamRE/DepotDownloader).
+> It is still under active development; all modifications live on the `modified` branch.
+> This fork adds a local depot key cache so depots can be re-downloaded **without logging into a Steam account**,
+> which is useful on shared/public machines where entering account credentials is risky.
+> See [Depot key cache](#depot-key-cache-login-free-downloads) below.
+
 Steam depot downloader utilizing the SteamKit2 library. Supports .NET 8.0
 
 This program must be run from a console, it has no GUI.
 
 ## Installation
 
-### Directly from GitHub
+### Download, build, and run
 
-Download a binary from [the releases page](https://github.com/SteamRE/DepotDownloader/releases/latest).
-
-### via Windows Package Manager CLI (aka winget)
-
-On Windows, [winget](https://github.com/microsoft/winget-cli) users can download and install
-the latest Terminal release by installing the `SteamRE.DepotDownloader`
-package:
-
-```powershell
-winget install --exact --id SteamRE.DepotDownloader
+``` git clone https://github.com/eeswes/DepotDownloader
+cd DepotDownloader
+dotnet run --project DepotDownloader --and-your-parameters like this
 ```
 
-### via Homebrew
-
-On macOS, [Homebrew](https://brew.sh) users can download and install that latest release by running the following commands:
-
-```shell
-brew tap steamre/tools
-brew install depotdownloader
 ```
 
 ## Usage
@@ -58,6 +50,37 @@ For example: `./DepotDownloader -app 730 -pubfile 1885082371`
 ```
 
 For example: `./DepotDownloader -app 730 -ugc 770604181014286929`
+
+### Depot key cache (login-free downloads)
+
+Depot keys obtained while logged in are cached in `depotkeys.json` in the current working directory.
+On later runs the cached keys are reused automatically, so you can re-download the same depots without
+logging in again (an anonymous Steam connection is still used to reach the CDN):
+
+```powershell
+# first run: login once, keys are cached after they are fetched
+./DepotDownloader -app 70 -depot 1 -username <user> -remember-password
+
+# later runs: no account needed
+./DepotDownloader -app 70 -depot 1
+```
+
+Keys can also be imported from SteamTools-style lua files (as produced by tools such as Luie),
+which contain lines like `addappid(<depotid>, 1, "<key>")` and `setManifestid(<depotid>, "<manifestid>")`:
+
+```powershell
+./DepotDownloader -import-lua 70.lua
+./DepotDownloader -app 70 -depot 1
+```
+
+Notes:
+- Login-free downloads require explicit `-depot` ids whose keys are present in the cache.
+- The manifest id is taken from `-manifest`, from the cache (lua import or a previous download),
+  or from Steam when available; otherwise specify `-manifest <id>` explicitly.
+- If a cached key turns out to be invalid (manifest filenames or chunk data fail to decrypt),
+  it is removed from `depotkeys.json` automatically. Login again or import an updated lua file
+  to obtain a fresh key.
+- `depotkeys.json` contains secret depot keys: keep it private, do not commit it.
 
 ## Parameters
 
@@ -102,6 +125,8 @@ Parameter               | Description
 `-cellid <#>`           | the overridden CellID of the content server to download from.
 `-max-downloads <#>`    | maximum number of chunks to download concurrently. (default: 8).
 `-use-lancache`         | forces downloads over the local network via a Lancache instance.
+`-import-lua <file.lua>` | import depot keys and manifest ids from a SteamTools-style lua file into `depotkeys.json`. exits after import unless `-app` is also given.
+`-insecure`             | skip TLS certificate validation. useful with local HTTPS proxies such as Steamcommunity302 whose CA is not trusted by the system.
 
 #### Other
 
@@ -129,3 +154,13 @@ Steam allows developers to block downloading old manifests, in which case no man
 ### Why am I getting slow download speeds and frequent connection timeouts?
 When downloading old builds, cache server may not have the chunks readily available which makes downloading slower.
 Try increasing `-max-downloads` to saturate the network more.
+
+### I am getting SSL/certificate errors (e.g. "The remote certificate is invalid") while using Steamcommunity302
+Steamcommunity302 redirects Steam domains to a local proxy whose CA certificate may not be trusted by .NET
+(on Linux, .NET uses the system OpenSSL trust store). Either install the proxy's CA certificate into your
+system trust store, or run DepotDownloader with `-insecure` to skip certificate validation.
+
+### A cached depot key stopped working
+Steam depot keys can be rotated by Valve. When DepotDownloader detects that a cached key fails to decrypt
+manifest filenames or chunk data, it removes the key from `depotkeys.json` automatically.
+Login with `-username` again or import an updated lua file to refresh the key.

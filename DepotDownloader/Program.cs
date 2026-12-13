@@ -39,6 +39,7 @@ namespace DepotDownloader
             DebugLog.Enabled = false;
 
             AccountSettingsStore.LoadFromFile("account.config");
+            DepotKeyStore.LoadFromFile("depotkeys.json");
 
             #region Common Options
 
@@ -157,11 +158,34 @@ namespace DepotDownloader
             ContentDownloader.Config.MaxDownloads = GetParameter(args, "-max-downloads", 8);
             ContentDownloader.Config.LoginID = HasParameter(args, "-loginid") ? GetParameter<uint>(args, "-loginid") : null;
 
+            ContentDownloader.Config.AllowInvalidCerts = HasParameter(args, "-insecure");
+
             #endregion
+
+            var luaFile = GetParameter<string>(args, "-import-lua");
+            if (luaFile != null)
+            {
+                try
+                {
+                    var (keys, manifests) = DepotKeyStore.ImportLuaFile(luaFile);
+                    DepotKeyStore.Save();
+                    Console.WriteLine("Imported {0} depot keys and {1} manifest ids from '{2}' into depotkeys.json.", keys, manifests, luaFile);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Error: Unable to import lua file '{0}': {1}", luaFile, ex.Message);
+                    return 1;
+                }
+            }
 
             var appId = GetParameter(args, "-app", ContentDownloader.INVALID_APP_ID);
             if (appId == ContentDownloader.INVALID_APP_ID)
             {
+                if (luaFile != null)
+                {
+                    return 0;
+                }
+
                 Console.WriteLine("Error: -app not specified!");
                 return 1;
             }
@@ -519,6 +543,13 @@ namespace DepotDownloader
             Console.WriteLine("  -max-downloads <#>       - maximum number of chunks to download concurrently. (default: 8).");
             Console.WriteLine("  -loginid <#>             - a unique 32-bit integer Steam LogonID in decimal, required if running multiple instances of DepotDownloader concurrently.");
             Console.WriteLine("  -use-lancache            - forces downloads over the local network via a Lancache instance.");
+            Console.WriteLine("  -import-lua <file.lua>   - import depot keys and manifest ids from a SteamTools-style lua file into the local");
+            Console.WriteLine("                             key cache (depotkeys.json). exits after import unless -app is also given.");
+            Console.WriteLine("  -insecure                - skip TLS certificate validation (for local HTTPS proxies such as Steamcommunity302).");
+            Console.WriteLine();
+            Console.WriteLine("Depot keys obtained while logged in are cached in depotkeys.json in the current working directory.");
+            Console.WriteLine("Cached keys are reused automatically, so downloads of previously fetched depots work without logging in.");
+            Console.WriteLine("Keys detected as invalid are removed from the cache automatically.");
             Console.WriteLine();
             Console.WriteLine("  -debug                   - enable verbose debug logging.");
             Console.WriteLine("  -V or --version          - print version and runtime.");

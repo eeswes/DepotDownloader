@@ -4,6 +4,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,10 +17,20 @@ namespace DepotDownloader
     {
         public static HttpClient CreateHttpClient()
         {
-            var client = new HttpClient(new SocketsHttpHandler
+            var handler = new SocketsHttpHandler
             {
                 ConnectCallback = IPv4ConnectAsync
-            });
+            };
+
+            if (ContentDownloader.Config.AllowInvalidCerts)
+            {
+                handler.SslOptions = new SslClientAuthenticationOptions
+                {
+                    RemoteCertificateValidationCallback = (_, _, _, _) => true
+                };
+            }
+
+            var client = new HttpClient(handler);
 
             var assemblyVersion = typeof(HttpClientFactory).Assembly.GetName().Version.ToString(fieldCount: 3);
             client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("DepotDownloader", assemblyVersion));

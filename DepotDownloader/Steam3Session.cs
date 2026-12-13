@@ -252,6 +252,10 @@ namespace DepotDownloader
             }
 
             DepotKeys[depotKey.DepotID] = depotKey.DepotKey;
+
+            DepotKeyStore.Instance.SetKey(depotKey.DepotID, depotKey.DepotKey);
+            DepotKeyStore.Save();
+            Console.WriteLine("Cached depot key for {0} in depotkeys.json.", depotKey.DepotID);
         }
 
 
